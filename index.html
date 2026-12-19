@@ -149,6 +149,8 @@
   .sizeBtn{border:3px solid var(--ink);background:#fff;border-radius:14px;padding:13px 20px;
     font-size:21px;font-weight:900;min-height:60px;min-width:96px;}
   .sizeBtn.active{background:var(--ink);color:#fff;}
+  .sizeBtn:disabled{background:#e5e5e5;color:#999;border-color:#bbb;text-decoration:line-through;cursor:not-allowed;}
+  .pCard .outTag{display:inline-block;background:#c0392b;color:#fff;border-radius:8px;padding:2px 8px;font-size:13px;font-weight:800;margin-top:4px;}
   #qtyRow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
   .qtyStep{width:62px;height:62px;border-radius:16px;border:3px solid var(--ink);background:#fff;
     font-size:32px;font-weight:900;line-height:1;}
@@ -1084,6 +1086,19 @@ function renderSeriesBar() {
     });
   });
 }
+function isOutOfStock(name, size) {
+  var latest = null;
+  Object.keys(orders).forEach(function (id) {
+    var o = orders[id];
+    if (o.name === name && o.size === size && (o.status === "out" || o.status === "done")) {
+      if (!latest || (o.v || o.createdAt) > (latest.v || latest.createdAt)) latest = o;
+    }
+  });
+  return !!(latest && latest.status === "out");
+}
+function allSizesOut(p) {
+  return p[3].split("|").every(function (s) { return isOutOfStock(p[0], s); });
+}
 function renderGrid() {
   var q = searchText.trim().toLowerCase();
   var list = CATALOG.map(function (p, idx) { return { p: p, idx: idx }; }).filter(function (x) {
@@ -1098,7 +1113,7 @@ function renderGrid() {
     return '<button class="pCard" data-idx="' + x.idx + '">' + img +
       '<span class="pBody"><span class="pName">' + esc(p[0]) + "</span>" +
       '<span class="pMeta"><span class="pSeries">' + esc(SERIES[p[1]]) + '</span>' +
-      '<span class="pPrice">NT$' + p[2].toLocaleString() + "</span></span></span></button>";
+      '<span class="pPrice">NT$' + p[2].toLocaleString() + "</span></span>" + (allSizesOut(p) ? '<span class="outTag">缺貨</span>' : "") + "</span></button>";
   }).join("");
   $("gridEmpty").classList.toggle("hidden", list.length > 0);
   Array.prototype.forEach.call($("grid").querySelectorAll(".pCard"), function (card) {
@@ -1118,7 +1133,7 @@ $("searchInput").addEventListener("input", function () { searchText = this.value
 function openSheet(idx) {
   sheetProduct = CATALOG[idx];
   var sizes = sheetProduct[3].split("|");
-  sheetSize = sizes.length === 1 ? sizes[0] : null;
+  sheetSize = (sizes.length === 1 && !isOutOfStock(sheetProduct[0], sizes[0])) ? sizes[0] : null;
   sheetQty = 1;
   $("noteInput").value = "";
   renderSheet();
@@ -1141,7 +1156,8 @@ function renderSheet() {
     '<div id="sheetSeries">' + esc(SERIES[p[1]]) + "</div>" +
     '<div id="sheetPrice">NT$' + p[2].toLocaleString() + "</div></div>";
   $("sizeRow").innerHTML = p[3].split("|").map(function (s) {
-    return '<button class="sizeBtn' + (sheetSize === s ? " active" : "") + '" data-size="' + esc(s) + '">' + esc(s) + "</button>";
+    var out = isOutOfStock(p[0], s);
+    return '<button class="sizeBtn' + (sheetSize === s ? " active" : "") + '" data-size="' + esc(s) + '"' + (out ? " disabled" : "") + '>' + esc(s) + (out ? "（缺貨）" : "") + "</button>";
   }).join("");
   Array.prototype.forEach.call($("sizeRow").querySelectorAll("button"), function (b) {
     b.addEventListener("click", function () { sheetSize = b.getAttribute("data-size"); renderSheet(); });
@@ -1159,13 +1175,14 @@ function renderSheet() {
     b.addEventListener("click", function () { sheetQty = parseInt(b.getAttribute("data-q"), 10); renderSheet(); });
   });
   var btn = $("shoutBtn");
-  btn.disabled = !sheetSize;
-  btn.textContent = sheetSize
-    ? "喊貨：" + sheetSize + " × " + sheetQty + " 雙"
-    : "先選尺寸";
+  var selOut = sheetSize && isOutOfStock(p[0], sheetSize);
+  btn.disabled = !sheetSize || selOut;
+  btn.textContent = selOut ? "缺貨，無法喊貨"
+    : sheetSize ? "喊貨：" + sheetSize + " × " + sheetQty + " 雙"
+    : (allSizesOut(p) ? "全部尺寸缺貨" : "先選尺寸");
 }
 $("shoutBtn").addEventListener("click", function () {
-  if (!sheetProduct || !sheetSize) return;
+  if (!sheetProduct || !sheetSize || isOutOfStock(sheetProduct[0], sheetSize)) return;
   var now = Date.now();
   var o = {
     id: "o" + now.toString(36) + Math.random().toString(36).slice(2, 8),
